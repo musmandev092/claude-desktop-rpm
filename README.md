@@ -54,3 +54,9 @@ retries at the next boot.
 ## Security
 
 Report issues privately: see [SECURITY.md](SECURITY.md).
+
+## Disclaimer
+
+Unofficial community project, not affiliated with Anthropic. "Claude" is a trademark of
+Anthropic, PBC. Packaging is [MIT](LICENSE). Claude Desktop itself is Anthropic's software,
+downloaded from Anthropic under their terms.
