@@ -1,0 +1,80 @@
+name: Build
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rpm_release:
+        description: "RPM release number to build (empty = automatic)"
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RPM_KEY_FPR: "9A67611264AD59383EFA3AA1E0B0E56DCFAE37BB"  # gitleaks:allow
+
+jobs:
+  check:
+    name: What to build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Compare Anthropic's newest build with what is published
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          FORCE_RELEASE: ${{ inputs.rpm_release }}
+        run: |
+          read -r version sha _ < <(tools/build-rpm.sh --print-latest)
+          echo "Anthropic's newest build: $version ($sha)"
+          pages="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          pub=$(curl -fsS --max-time 30 "$pages/BUILDINFO.json" 2>/dev/null || echo '{}')
+          pub_version=$(jq -r '.claude_version // ""' <<<"$pub")
+          pub_release=$(jq -r '.rpm_release // 0' <<<"$pub")
+          pub_commit=$(jq -r '.source_commit // ""' <<<"$pub")
+          echo "Published: ${pub_version:-nothing} release $pub_release from ${pub_commit:-?}"
+
+          packaging_changed=true
+          if [ -n "$pub_commit" ] && git cat-file -e "$pub_commit^{commit}" 2>/dev/null &&
+             git diff --quiet "$pub_commit" HEAD -- claude-desktop.spec scripts tools keys LICENSE packaging .github/workflows/build.yml site; then
+            packaging_changed=false
+          fi
+
+          build=true; publish=false; release=1
+          if [ "$version" != "$pub_version" ]; then
+            release=1
+          elif [ "$packaging_changed" = true ] || [ "$EVENT" = workflow_dispatch ]; then
+            release=1
+          elif [ "$EVENT" = schedule ] || [ "$EVENT" = push ]; then
+            build=false
+          fi
+          if [ -n "$FORCE_RELEASE" ]; then
+            [[ "$FORCE_RELEASE" =~ ^[1-9][0-9]{0,5}$ ]] || { echo "::error::rpm_release must be a positive number"; exit 1; }
+            release=$FORCE_RELEASE; build=true
+          fi
+          if [ "$build" = true ] && [ "$EVENT" != pull_request ] && [ "$REF" = refs/heads/main ]; then
+            publish=true
+          fi
+          { echo "build=$build"; echo "publish=$publish"; echo "release=$release"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          echo "build=$build publish=$publish release=$release"
