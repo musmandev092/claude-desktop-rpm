@@ -235,3 +235,44 @@ jobs:
           gpg --homedir "$gh" --batch --import keys/RPM-GPG-KEY-claude-desktop-rpm.asc
           gpg --homedir "$gh" --batch --status-fd 1 --verify _site/repo/repodata/repomd.xml.asc _site/repo/repodata/repomd.xml \
             | grep -q "VALIDSIG $RPM_KEY_FPR " || { echo "::error::repomd.xml is not signed by $RPM_KEY_FPR"; exit 1; }
+
+      - name: Build Pages content (repo file, key, build record)
+        env:
+          RELEASE: ${{ needs.check.outputs.release }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          pages="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          sed "s|@URL@|$pages|g" site/claude-desktop.repo > _site/claude-desktop.repo
+          cp site/index.html _site/
+          cp -r site/screenshots site/icons _site/
+          cp keys/RPM-GPG-KEY-claude-desktop-rpm.asc _site/
+          touch _site/.nojekyll
+          . out/source.conf
+          jq -n --arg v "$VERSION" --argjson r "$RELEASE" --arg url "$DEB_URL" --arg sha "$DEB_SHA256" \
+                --argjson size "$DEB_SIZE" --arg head "$(git rev-parse HEAD)" \
+                --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+                --arg ev "$GITHUB_EVENT_NAME" --arg fpr "$RPM_KEY_FPR" \
+                --arg rpmsha "$(sha256sum _site/repo/x86_64/*.rpm | cut -d' ' -f1)" \
+             '{claude_version: $v, rpm_release: $r, rpm_sha256: $rpmsha,
+               claude_deb: {url: $url, sha256: $sha, size: $size},
+               source_commit: $head, built_by: $run, trigger: $ev,
+               signing_key_fingerprint: $fpr, anthropic_files_hosted: false, human_involved: false}' \
+             > _site/BUILDINFO.json
+          cat _site/BUILDINFO.json
+          if grep -l '@[A-Z]*@' _site/claude-desktop.repo _site/index.html; then exit 1; fi
+          ! find _site -name '*.deb' -o -name '*.asar' -o -name '*.node' | grep .
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            _site/BUILDINFO.json
+            _site/repo/x86_64/*.rpm
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
