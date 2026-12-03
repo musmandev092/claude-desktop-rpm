@@ -163,3 +163,75 @@ jobs:
 
       - name: Shell scripts (shellcheck)
         run: shellcheck -S warning scripts/claude-desktop-fetch scripts/claude-desktop-verify tools/build-rpm.sh tests/*.sh
+
+  publish:
+    name: Sign and publish
+    needs: [check, build, test, security]
+    if: >-
+      !cancelled() && needs.check.outputs.publish == 'true' &&
+      needs.build.result == 'success' && needs.test.result == 'success' && needs.security.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      attestations: write
+    environment:
+      name: github-pages
+    container:
+      image: registry.fedoraproject.org/fedora@sha256:40c267c70cdf6e232ed4dd16d7173bc7b1c30c4ba4a84518263b5bb3ee817367
+    steps:
+      - name: Tools
+        run: dnf -y -q install rpm-sign createrepo_c gnupg2 git-core gh jq
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rpm
+          path: out
+
+      - name: Sign the RPM and the repository
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY }}
+          GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
+        run: |
+          if [ -z "$GPG_PRIVATE_KEY" ] || [ -z "$GPG_KEY_ID" ]; then
+            echo "::error::The RPM_GPG_PRIVATE_KEY / RPM_GPG_KEY_ID secrets are not set"
+            exit 1
+          fi
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          rpm --define "_gpg_name $GPG_KEY_ID" --define "_openpgp_sign_id $GPG_KEY_ID" \
+              --addsign out/*.rpm
+          mkdir -p _site/repo/x86_64
+          cp out/claude-desktop-*.x86_64.rpm _site/repo/x86_64/
+          createrepo_c --general-compress-type=xz _site/repo
+          pages="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          . out/source.conf
+          {
+            echo '<?xml version="1.0" encoding="UTF-8"?>'
+            echo '<components version="1.0" origin="claude-desktop">'
+            sed -e '1d' \
+                -e "s|@VERSION@|$VERSION|g" -e "s|@DATE@|$(date -u +%F)|g" \
+                -e "s|^  <name>Claude</name>|&\n  <icon type=\"remote\" width=\"128\" height=\"128\">$pages/icons/claude-desktop.png</icon>|" \
+                packaging/com.anthropic.Claude.metainfo.xml
+            echo '</components>'
+          } > appstream.xml
+          gzip -9 -k appstream.xml
+          modifyrepo_c --mdtype=appstream appstream.xml.gz _site/repo/repodata/
+          gpg --batch --yes --local-user "$GPG_KEY_ID" --detach-sign --armor _site/repo/repodata/repomd.xml
+
+      - name: Check signatures with the published public key
+        run: |
+          db=$(mktemp -d)
+          rpmkeys --dbpath "$db" --import keys/RPM-GPG-KEY-claude-desktop-rpm.asc
+          for f in out/*.rpm; do rpmkeys --dbpath "$db" --checksig "$f"; done
+          gh=$(mktemp -d)
+          gpg --homedir "$gh" --batch --import keys/RPM-GPG-KEY-claude-desktop-rpm.asc
+          gpg --homedir "$gh" --batch --status-fd 1 --verify _site/repo/repodata/repomd.xml.asc _site/repo/repodata/repomd.xml \
+            | grep -q "VALIDSIG $RPM_KEY_FPR " || { echo "::error::repomd.xml is not signed by $RPM_KEY_FPR"; exit 1; }
