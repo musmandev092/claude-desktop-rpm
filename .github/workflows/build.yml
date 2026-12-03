@@ -109,3 +109,24 @@ jobs:
           name: rpm
           path: out/
           retention-days: 7
+
+  test:
+    name: Install test (real download from Anthropic)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    container:
+      image: registry.fedoraproject.org/fedora@sha256:40c267c70cdf6e232ed4dd16d7173bc7b1c30c4ba4a84518263b5bb3ee817367
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: rpm
+          path: out
+
+      - name: Install, verify, tamper, repair, offline retry, remove
+        run: tests/test-install.sh out/claude-desktop-*.x86_64.rpm
