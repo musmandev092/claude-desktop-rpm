@@ -40,14 +40,22 @@ gpg --batch --quiet --import "$KEY_FILE" 2>/dev/null || die "cannot import $KEY_
 gpg --batch --with-colons --fingerprint 2>/dev/null | grep -q "^fpr:::::::::$KEY_FPR:" \
     || die "key file fingerprint is not $KEY_FPR"
 
-curl -fsS --max-time 60 -o "$WORK/InRelease" "$APT_BASE/dists/stable/InRelease" || die "cannot fetch InRelease"
-status="$(gpg --batch --status-fd 1 --output "$WORK/Release" --decrypt "$WORK/InRelease" 2>/dev/null)" \
-    || die "InRelease signature check failed"
+# Anthropic has published either an inline-signed InRelease or a Release with a
+# detached Release.gpg. Accept whichever exists; both must be signed by KEY_FPR.
+if curl -fsS --max-time 60 -o "$WORK/InRelease" "$APT_BASE/dists/stable/InRelease" 2>/dev/null; then
+    status="$(gpg --batch --status-fd 1 --output "$WORK/Release" --decrypt "$WORK/InRelease" 2>/dev/null)" \
+        || die "InRelease signature check failed"
+else
+    curl -fsS --max-time 60 -o "$WORK/Release" "$APT_BASE/dists/stable/Release" || die "cannot fetch InRelease or Release"
+    curl -fsS --max-time 60 -o "$WORK/Release.gpg" "$APT_BASE/dists/stable/Release.gpg" || die "cannot fetch Release.gpg"
+    status="$(gpg --batch --status-fd 1 --verify "$WORK/Release.gpg" "$WORK/Release" 2>/dev/null)" \
+        || die "Release signature check failed"
+fi
 printf '%s\n' "$status" | awk -v f="$KEY_FPR" '
     $2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG)$/ { bad = 1 }
     $2 == "GOODSIG" { good = 1 }
     $2 == "VALIDSIG" && $NF == f { pinned = 1 }
-    END { exit !(good && pinned && !bad) }' || die "InRelease is not validly signed by $KEY_FPR"
+    END { exit !(good && pinned && !bad) }' || die "apt index is not validly signed by $KEY_FPR"
 
 valid_until="$(sed -n 's/^Valid-Until: //p' "$WORK/Release")"
 [ -n "$valid_until" ] || die "signed index has no Valid-Until"
