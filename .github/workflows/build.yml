@@ -276,3 +276,44 @@ jobs:
 
       - name: Deploy to GitHub Pages
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . out/source.conf
+          tag="v$VERSION"
+          pages="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          {
+            echo "Claude Desktop $VERSION for Fedora, as an RPM."
+            echo "Found, built, install-tested, signed and published by [this workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) – no human step."
+            echo
+            echo "Install:"
+            echo '```sh'
+            echo "sudo dnf config-manager addrepo --from-repofile=$pages/claude-desktop.repo"
+            echo "sudo dnf install claude-desktop"
+            echo '```'
+            echo "Update: \`sudo dnf upgrade\`"
+            echo
+            echo "This RPM contains no Anthropic software. On install it downloads Anthropic's official"
+            echo "Linux build from downloads.claude.ai and checks it against the pinned SHA256 below."
+            echo '```json'
+            cat _site/BUILDINFO.json
+            echo '```'
+            echo "Verify: \`gh attestation verify BUILDINFO.json -R $GITHUB_REPOSITORY\`"
+          } > notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            for a in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
+              gh release delete-asset "$tag" "$a" --yes
+            done
+            gh release upload "$tag" _site/repo/x86_64/*.rpm out/*.src.rpm _site/BUILDINFO.json
+            gh release edit "$tag" --title "Claude Desktop $VERSION" --notes-file notes.md
+          else
+            gh release create "$tag" _site/repo/x86_64/*.rpm out/*.src.rpm _site/BUILDINFO.json \
+              --title "Claude Desktop $VERSION" --notes-file notes.md
+          fi
+
+          for t in $(gh release list --limit 200 --json tagName --jq '.[].tagName'); do
+            case "$t" in v*) [ "$t" = "$tag" ] || gh release delete "$t" --cleanup-tag --yes ;; esac
+          done
