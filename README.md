@@ -35,3 +35,13 @@ dnf asks you to trust the repository key once. Its fingerprint is
 - **GNOME Software:** the package ships AppStream metadata, so new versions show up there with
   the app name and screenshot. Only the newest GitHub Release is kept; older ones are deleted
   automatically.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `claude-desktop-verify` | Checks every installed file against the package's SHA-256 list |
+| `sudo claude-desktop-fetch` | Downloads and installs the pinned build again (repairs a broken install) |
+
+If the download fails during install (offline), dnf still finishes and a one-time service
+retries at the next boot.
