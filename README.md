@@ -50,3 +50,7 @@ retries at the next boot.
 
 `gh attestation verify BUILDINFO.json -R musmandev092/claude-desktop-rpm`
 (download `BUILDINFO.json` from the site or a release).
+
+## Security
+
+Report issues privately: see [SECURITY.md](SECURITY.md).
