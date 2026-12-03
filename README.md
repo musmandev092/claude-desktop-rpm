@@ -45,3 +45,8 @@ dnf asks you to trust the repository key once. Its fingerprint is
 
 If the download fails during install (offline), dnf still finishes and a one-time service
 retries at the next boot.
+
+## Verify a build
+
+`gh attestation verify BUILDINFO.json -R musmandev092/claude-desktop-rpm`
+(download `BUILDINFO.json` from the site or a release).
