@@ -78,3 +78,34 @@ jobs:
           fi
           { echo "build=$build"; echo "publish=$publish"; echo "release=$release"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
           echo "build=$build publish=$publish release=$release"
+
+  build:
+    name: Build the RPM (no Anthropic files inside)
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    container:
+      image: registry.fedoraproject.org/fedora@sha256:40c267c70cdf6e232ed4dd16d7173bc7b1c30c4ba4a84518263b5bb3ee817367
+    steps:
+      - name: Build tools
+        run: dnf -y -q install bsdtar rpm-build gnupg2 curl systemd-rpm-macros findutils git-core
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        env:
+          RELEASE: ${{ needs.check.outputs.release }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          tools/build-rpm.sh --outdir out --release "$RELEASE"
+          grep -qx "VERSION=$VERSION" out/source.conf || { echo "::error::built a different version than planned"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rpm
+          path: out/
+          retention-days: 7
